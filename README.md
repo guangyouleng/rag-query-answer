@@ -15,7 +15,7 @@ AITrain 是单机桌面知识库。双击应用即可管理文档、进行多会
 ## Windows 打包
 
 1. 在装有 **Windows x64 Python 3.11 或更新版本**的虚拟机中，双击项目根目录的 [Build-EXE.bat](Build-EXE.bat)。脚本用 Python 自带的 `venv` 创建 `.venv-windows`，自动安装依赖并构建。首次需要连接 Python 包源。支持通过 `AITRAIN_BUILD_PYTHON` 显式指定 `python.exe` 路径。 [Python venv 文档](https://docs.python.org/3/library/venv.html)
-2. 便携版输出到 `dist\windows\AITrain`。分发时保留整个文件夹，运行 `AITrain.exe`。打包脚本会用隔离的临时数据目录自动试启动一次。
+2. 便携版输出到 `dist\windows\AITrain`。分发时保留整个文件夹，运行 `AITrain.exe`。打包脚本会用隔离的临时数据目录自动试启动一次。启动失败时，查看 `build\windows\build.log` 最后的启动测试记录。
 3. 便携版构建成功后，双击同一目录的 [Build-Setup.iss](Build-Setup.iss)，在 Inno Setup 6.3 或以上版本手动选择 **Build → Compile**。输出为 `dist\windows\installer\AITrain-Setup-x64.exe`。安装器默认安装到当前用户的 `%LOCALAPPDATA%\Programs\AITrain`，并创建开始菜单入口。 [Inno Setup 6.3 发行说明](https://jrsoftware.org/files/is6.3-whatsnew.htm)
 
 便携版和安装版都包含本机运行依赖、空白设置模板和图标。用户数据和 API Key 由应用在本机单独保存。程序和安装包使用 [Windows 图标](packaging/windows/aitrain.ico)，原图为 [PNG](packaging/windows/aitrain.png)。

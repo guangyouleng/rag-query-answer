@@ -3,6 +3,7 @@ import json
 import os
 import socket
 import tempfile
+import traceback
 from pathlib import Path
 from secrets import token_urlsafe
 from shutil import copyfile
@@ -42,9 +43,10 @@ def prepare_settings(data_dir, config_path):
 
 
 class LocalRuntime:
-    def __init__(self, data_dir, config_path=None):
+    def __init__(self, data_dir, config_path=None, *, diagnose_startup=False):
         self.data_dir = Path(data_dir)
         self.config_path = config_path
+        self.diagnose_startup = diagnose_startup
         self.preferences = self.data_dir / "model.json"
         self.thread = None
         self.stopped = Event()
@@ -106,6 +108,8 @@ class LocalRuntime:
         try:
             asyncio.run(self.serve())
         except Exception:
+            if self.diagnose_startup:
+                traceback.print_exc()
             self.error = "本机服务启动或运行失败。请检查数据目录和模型配置，然后重试。"
         finally:
             self.ready = None

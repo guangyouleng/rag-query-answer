@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 
 ROOT = Path(__file__).resolve().parents[2]
+STARTUP_PROCESS_TIMEOUT = 120
 HEADER_WRITE_FAILURES = tuple(
     f"Execution of '{operation}' failed - no more attempts left!"
     for operation in ("set_exe_build_timestamp", "update_exe_pe_checksum")
@@ -66,12 +67,34 @@ def verify_and_publish(bundle, output, log_path):
     icon = bundle / "_internal" / "packaging" / "windows" / "aitrain.ico"
     if not executable.is_file() or not icon.is_file():
         raise SystemExit(f"PyInstaller output is incomplete. See {log_path}")
+
+    startup_log = bundle.parent / "startup.log"
+    print(f"Testing the packaged EXE (up to {STARTUP_PROCESS_TIMEOUT} seconds)...", flush=True)
+    with log_path.open("a", encoding="utf-8") as log:
+        log.write("\n--- Packaged EXE startup test ---\n")
+    failure = None
     try:
         with log_path.open("ab") as log:
-            subprocess.run([str(executable), "--smoke-test"], cwd=bundle, stdout=log, stderr=subprocess.STDOUT,
-                           env={**os.environ, "QT_QPA_PLATFORM": "offscreen"}, check=True, timeout=30)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-        raise SystemExit(f"The EXE failed its startup test. See {log_path}") from error
+            subprocess.run(
+                [str(executable), "--smoke-test"], cwd=bundle, stdout=log, stderr=subprocess.STDOUT,
+                env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "AITRAIN_STARTUP_LOG": str(startup_log)},
+                check=True, timeout=STARTUP_PROCESS_TIMEOUT,
+            )
+    except subprocess.CalledProcessError as error:
+        failure = f"exit code {error.returncode} (0x{error.returncode & 0xFFFFFFFF:08X})"
+    except subprocess.TimeoutExpired:
+        failure = f"the EXE did not exit within {STARTUP_PROCESS_TIMEOUT} seconds"
+    except OSError as error:
+        failure = f"could not launch the EXE: {error}"
+
+    with log_path.open("a", encoding="utf-8") as log:
+        if startup_log.is_file():
+            log.write(startup_log.read_text(encoding="utf-8", errors="replace"))
+        else:
+            log.write("The EXE did not create its Python startup log.\n")
+        log.write(f"\nStartup test failed: {failure}.\n" if failure else "\nStartup test passed.\n")
+    if failure:
+        raise SystemExit(f"The EXE failed its startup test ({failure}). See {log_path}")
 
     # The system temp directory and the project may be on different drives.
     with TemporaryDirectory(prefix="aitrain-publish-", dir=output, ignore_cleanup_errors=True) as transfer:

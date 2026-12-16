@@ -1,6 +1,7 @@
 import json
 import os
 import runpy
+import subprocess
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -52,10 +53,11 @@ icon.touch()
     waits = []
     monkeypatch.setitem(main.__globals__, "time", SimpleNamespace(sleep=waits.append))
 
-    def start_exe(args, **_):
+    def start_exe(args, *, env, **_):
         assert args[1:] == ["--smoke-test"]
         assert Path(args[0]).read_text(encoding="utf-8") == "new executable"
         assert (destination / "AITrain.exe").read_text(encoding="utf-8") == "previous executable"
+        Path(env["AITRAIN_STARTUP_LOG"]).write_text("Loaded the knowledge bases.\n", encoding="utf-8")
 
     monkeypatch.setattr(main.__globals__["subprocess"], "run", start_exe)
     if retryable:
@@ -73,6 +75,43 @@ icon.touch()
     assert all(not path.is_relative_to(project) for path in attempts)
     log = (project / "build" / "windows" / "build.log").read_text(encoding="utf-8")
     assert "PermissionError: simulated EXE write failure" in log
+    if retryable:
+        assert "Loaded the knowledge bases." in log
+
+
+@pytest.mark.parametrize("failure", ["exit", "timeout", "launch"])
+def test_windows_build_preserves_the_startup_failure(tmp_path, monkeypatch, failure):
+    bundle = tmp_path / "scratch" / "AITrain"
+    icon = bundle / "_internal" / "packaging" / "windows" / "aitrain.ico"
+    icon.parent.mkdir(parents=True)
+    icon.touch()
+    (bundle / "AITrain.exe").touch()
+    output = tmp_path / "output"
+    output.mkdir()
+    log = tmp_path / "build.log"
+
+    def start_exe(command, *, env, timeout, **_):
+        assert env["QT_QPA_PLATFORM"] == "offscreen"
+        assert timeout == 120
+        if failure == "exit":
+            Path(env["AITRAIN_STARTUP_LOG"]).write_text("模拟启动异常\n", encoding="utf-8")
+            raise subprocess.CalledProcessError(2, command)
+        if failure == "timeout":
+            raise subprocess.TimeoutExpired(command, timeout)
+        raise PermissionError("launch was denied")
+
+    monkeypatch.setattr(subprocess, "run", start_exe)
+    script = Path(__file__).resolve().parents[1] / "packaging" / "windows" / "build.py"
+    with pytest.raises(SystemExit, match=r"The EXE failed its startup test.*build\.log"):
+        runpy.run_path(str(script))["verify_and_publish"](bundle, output, log)
+    details = log.read_text(encoding="utf-8")
+    if failure == "exit":
+        assert "模拟启动异常" in details
+        assert "exit code 2 (0x00000002)" in details
+    else:
+        assert "did not create its Python startup log" in details
+        assert ("did not exit within 120 seconds" if failure == "timeout" else "launch was denied") in details
+    assert not (output / "AITrain").exists()
 
 
 def test_prepares_local_storage_and_saves_model_outside_code(tmp_path):

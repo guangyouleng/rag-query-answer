@@ -1,0 +1,35 @@
+database_url = ""
+
+[server]
+storage_dir = "data/documents"
+prompt_dir = "aitrain/server/prompts"
+max_upload_mib = 20
+max_answer_chars = 12000
+history_turns = 8
+chat_deadline_seconds = 180
+job_lease_seconds = 600
+worker_poll_seconds = 1.0
+
+[retrieval]
+chunk_chars = 850
+overlap_chars = 120
+top_k = 6
+semantic_min_score = 0.30
+
+[model]
+# "demo" runs locally with deterministic extraction and grading.
+# Select "openai_compatible" for remote generation. Embeddings can stay local.
+provider = "demo"
+embedding_provider = "local_hash"
+generation_url = "https://api.deepseek.com/chat/completions"
+generation_model = "deepseek-flash"
+disable_thinking = true
+embedding_url = ""
+embedding_model = ""
+embedding_dimensions = 96
+timeout_seconds = 45
+
+[credentials]
+api_token = ""
+generation_api_key = ""
+embedding_api_key = ""

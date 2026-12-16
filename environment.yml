@@ -1,0 +1,12 @@
+name: aitrain
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+      - -r requirements-server.txt
+      - -r requirements-desktop.txt
+      - pyinstaller>=6.13,<7
+      - pytest>=8,<10

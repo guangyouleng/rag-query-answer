@@ -1,0 +1,13 @@
+.conda/
+.venv/
+.venv-windows/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+build/
+dist/
+data/
+server.toml
+client.toml
+.env
+condaenv.*.requirements.txt

@@ -3,10 +3,15 @@ import shutil
 import subprocess
 import sys
 import sysconfig
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 
 ROOT = Path(__file__).resolve().parents[2]
+HEADER_WRITE_FAILURES = tuple(
+    f"Execution of '{operation}' failed - no more attempts left!"
+    for operation in ("set_exe_build_timestamp", "update_exe_pe_checksum")
+)
 
 
 def publish(staged, destination):
@@ -37,32 +42,73 @@ def publish(staged, destination):
     shutil.rmtree(backup, ignore_errors=True)
 
 
+def run_pyinstaller(scratch, log_path):
+    command = [
+        sys.executable, "-m", "PyInstaller", "--noconfirm",
+        "--distpath", str(scratch / "dist"), "--workpath", str(scratch / "work"), str(ROOT / "AITrain.spec"),
+    ]
+    header_write_failed = False
+    with log_path.open("a", encoding="utf-8") as log, subprocess.Popen(
+        command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        encoding="utf-8", errors="replace", env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+    ) as process:
+        for line in process.stdout:
+            print(line, end="", flush=True)
+            log.write(line)
+            log.flush()
+            if any(marker in line for marker in HEADER_WRITE_FAILURES):
+                header_write_failed = True
+        return process.wait(), header_write_failed
+
+
+def verify_and_publish(bundle, output, log_path):
+    executable = bundle / "AITrain.exe"
+    icon = bundle / "_internal" / "packaging" / "windows" / "aitrain.ico"
+    if not executable.is_file() or not icon.is_file():
+        raise SystemExit(f"PyInstaller output is incomplete. See {log_path}")
+    try:
+        with log_path.open("ab") as log:
+            subprocess.run([str(executable), "--smoke-test"], cwd=bundle, stdout=log, stderr=subprocess.STDOUT,
+                           env={**os.environ, "QT_QPA_PLATFORM": "offscreen"}, check=True, timeout=30)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        raise SystemExit(f"The EXE failed its startup test. See {log_path}") from error
+
+    # The system temp directory and the project may be on different drives.
+    with TemporaryDirectory(prefix="aitrain-publish-", dir=output, ignore_cleanup_errors=True) as transfer:
+        staged = Path(transfer) / "AITrain"
+        shutil.copytree(bundle, staged)
+        publish(staged, output / "AITrain")
+
+
 def main():
     if sysconfig.get_platform() != "win-amd64":
         raise SystemExit("AITrain must be built using x64 Python on Windows.")
 
     output = ROOT / "dist" / "windows"
-    work = ROOT / "build" / "windows"
+    log_path = ROOT / "build" / "windows" / "build.log"
     output.mkdir(parents=True, exist_ok=True)
-    work.mkdir(parents=True, exist_ok=True)
-    with (TemporaryDirectory(prefix="aitrain-", dir=output, ignore_cleanup_errors=True) as temp,
-          TemporaryDirectory(prefix="aitrain-", dir=work) as work_dir):
-        temporary = Path(temp)
-        subprocess.run([
-            sys.executable, "-m", "PyInstaller", "--noconfirm",
-            "--distpath", str(temporary), "--workpath", work_dir, str(ROOT / "AITrain.spec"),
-        ], cwd=ROOT, check=True)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_path.write_text("", encoding="utf-8")
+    print(f"Build log: {log_path}", flush=True)
 
-        bundle = temporary / "AITrain"
-        executable = bundle / "AITrain.exe"
-        icon = bundle / "_internal" / "packaging" / "windows" / "aitrain.ico"
-        if not executable.is_file() or not icon.is_file():
-            raise SystemExit("PyInstaller output is incomplete.")
-        subprocess.run([str(executable), "--smoke-test"], cwd=bundle,
-                       env={**os.environ, "QT_QPA_PLATFORM": "offscreen"}, check=True, timeout=30)
-        publish(bundle, output / "AITrain")
+    for attempt in (1, 2):
+        with TemporaryDirectory(prefix="aitrain-build-", ignore_cleanup_errors=True) as temp:
+            scratch = Path(temp)
+            message = f"\nBuild attempt {attempt}: {scratch}\n"
+            print(message, end="", flush=True)
+            with log_path.open("a", encoding="utf-8") as log:
+                log.write(message)
+            result, header_write_failed = run_pyinstaller(scratch, log_path)
+            if result == 0:
+                verify_and_publish(scratch / "dist" / "AITrain", output, log_path)
+                print(f"Windows app built and smoke-tested: {output / 'AITrain' / 'AITrain.exe'}")
+                return
+        if attempt == 2 or not header_write_failed:
+            break
+        print("The EXE header could not be written. Retrying in a fresh temporary folder in 5 seconds.", flush=True)
+        time.sleep(5)
 
-    print(f"Windows app built and smoke-tested: {output / 'AITrain' / 'AITrain.exe'}")
+    raise SystemExit(f"PyInstaller failed (exit code {result}). See {log_path} for the original error.")
 
 
 if __name__ == "__main__":

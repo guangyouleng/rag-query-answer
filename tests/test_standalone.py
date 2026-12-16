@@ -1,11 +1,78 @@
 import json
 import os
+import runpy
 import time
+from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from aitrain.desktop.local_runtime import LocalRuntime, prepare_settings
+
+
+@pytest.mark.parametrize("retryable", [True, False])
+def test_windows_build_logs_failure_and_retries_exe_header_errors(tmp_path, monkeypatch, retryable):
+    project = tmp_path / "project"
+    fake_installer = project / "PyInstaller"
+    fake_installer.mkdir(parents=True)
+    fake_installer.joinpath("__init__.py").touch()
+    fake_installer.joinpath("__main__.py").write_text(
+        """
+import sys
+from pathlib import Path
+
+marker = Path("attempts.log")
+attempt = len(marker.read_text().splitlines()) + 1 if marker.is_file() else 1
+output = Path(sys.argv[sys.argv.index("--distpath") + 1])
+with marker.open("a") as stream:
+    print(output, file=stream)
+if attempt == 1:
+    print("PermissionError: simulated EXE write failure", file=sys.stderr)
+    if Path("retry.flag").is_file():
+        print("RuntimeError: Execution of 'set_exe_build_timestamp' failed - no more attempts left!", file=sys.stderr)
+    sys.exit(1)
+bundle = output / "AITrain"
+icon = bundle / "_internal" / "packaging" / "windows" / "aitrain.ico"
+icon.parent.mkdir(parents=True)
+icon.touch()
+(bundle / "AITrain.exe").write_text("new executable")
+""", encoding="utf-8"
+    )
+    if retryable:
+        (project / "retry.flag").touch()
+
+    destination = project / "dist" / "windows" / "AITrain"
+    destination.mkdir(parents=True)
+    (destination / "AITrain.exe").write_text("previous executable", encoding="utf-8")
+    script = Path(__file__).resolve().parents[1] / "packaging" / "windows" / "build.py"
+    main = runpy.run_path(str(script))["main"]
+    monkeypatch.setitem(main.__globals__, "ROOT", project)
+    monkeypatch.setitem(main.__globals__, "sysconfig", SimpleNamespace(get_platform=lambda: "win-amd64"))
+    waits = []
+    monkeypatch.setitem(main.__globals__, "time", SimpleNamespace(sleep=waits.append))
+
+    def start_exe(args, **_):
+        assert args[1:] == ["--smoke-test"]
+        assert Path(args[0]).read_text(encoding="utf-8") == "new executable"
+        assert (destination / "AITrain.exe").read_text(encoding="utf-8") == "previous executable"
+
+    monkeypatch.setattr(main.__globals__["subprocess"], "run", start_exe)
+    if retryable:
+        main()
+        assert waits == [5]
+        assert (destination / "AITrain.exe").read_text(encoding="utf-8") == "new executable"
+    else:
+        with pytest.raises(SystemExit, match=r"build\.log"):
+            main()
+        assert not waits
+        assert (destination / "AITrain.exe").read_text(encoding="utf-8") == "previous executable"
+
+    attempts = [Path(path) for path in (project / "attempts.log").read_text().splitlines()]
+    assert len(set(attempts)) == (2 if retryable else 1)
+    assert all(not path.is_relative_to(project) for path in attempts)
+    log = (project / "build" / "windows" / "build.log").read_text(encoding="utf-8")
+    assert "PermissionError: simulated EXE write failure" in log
 
 
 def test_prepares_local_storage_and_saves_model_outside_code(tmp_path):

@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QToolButton
 from aitrain.desktop.document_preview import DocumentPreview
 from aitrain.desktop.input_widgets import ConversationView, SendEditor
 from aitrain.desktop.net import EventReader, normalize_url
-from aitrain.desktop.theme import markdown_html, message_html
+from aitrain.desktop.theme import QUESTION_BUBBLE, markdown_html, message_html
 from aitrain.desktop.window import Window
 from aitrain.server.config import ModelSettings
 
@@ -387,6 +387,34 @@ def test_transcript_context_menu_copies_the_clicked_message_in_chinese(qt):
     menu.close()
     view.close()
     qt.clipboard().clear()
+
+
+def test_question_bubbles_fit_short_messages_and_wrap_long_ones(qt):
+    view = ConversationView()
+    view.resize(650, 700)
+    view.show()
+    history = message_html("转正流程", "示例回答。", "completed")
+    live = message_html("请详细说明办理流程。" * 14, "正在回答。", "streaming")
+    view.display(history, 0, live=live)
+    qt.processEvents()
+
+    def question_rects():
+        return [rect for _, color, rect in view.message_bubbles() if color == QUESTION_BUBBLE]
+
+    short, long = question_rects()
+    assert short.width() < 130 and short.height() < 60
+    assert long.width() <= view.viewport().width() * 0.72
+    assert long.height() > short.height()
+    assert abs(short.right() - long.right()) < 2
+
+    view.resize(360, 700)
+    qt.processEvents()
+    narrow_short, narrow_long = question_rects()
+    assert narrow_short.width() == short.width()
+    assert narrow_long.width() < long.width()
+    assert narrow_long.height() > long.height()
+    assert abs(narrow_short.right() - narrow_long.right()) < 2
+    view.close()
 
 
 def test_navigation_tracks_keyboard_selection(qt):

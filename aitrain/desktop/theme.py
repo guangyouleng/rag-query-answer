@@ -347,7 +347,7 @@ def message_html(question, answer, status, sources=(), error="", *, turn_id=None
             references += source_cards(sources, turn_id, active_index)
     return (
         '<table width="100%" cellpadding="12" cellspacing="0"><tr>'
-        f'<td width="28%"></td><td bgcolor="{QUESTION_BUBBLE}" width="72%">'
+        f'<td></td><td bgcolor="{QUESTION_BUBBLE}">'
         f'{escape(question).replace(chr(10), "<br>")}</td></tr></table>'
         f'<p style="margin-top:19px;margin-bottom:8px;font-size:13px;color:{ACCENT};">'
         f'<b>知识库助手</b>{suffix.get(status, "")}</p>'

@@ -1,6 +1,9 @@
+from math import ceil
+
 from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QEvent, QMimeData, Qt, Signal, QVariantAnimation
 from PySide6.QtGui import (
-    QColor, QContextMenuEvent, QPainter, QPainterPath, QTextCursor, QTextDocumentFragment, QTextFrameFormat, QTextTable,
+    QColor, QContextMenuEvent, QFontMetricsF, QPainter, QPainterPath, QTextCursor, QTextDocumentFragment,
+    QTextFrameFormat, QTextLength, QTextTable,
 )
 from PySide6.QtWidgets import QApplication, QMenu, QPlainTextEdit, QTextBrowser
 
@@ -92,6 +95,7 @@ class ConversationView(QTextBrowser):
         self.restoring = True
         try:
             handled = super().event(event)
+            self.fit_question_bubbles(self.message_frames())
         finally:
             self.restoring = False
         self.restore_position()
@@ -113,22 +117,54 @@ class ConversationView(QTextBrowser):
             painter.fillPath(outer.subtracted(rounded), QColor("#ffffff"))
         painter.end()
 
-    def message_bubbles(self):
-        document = self.document()
-        layout = document.documentLayout()
-        scroll_x = self.horizontalScrollBar().value()
-        scroll_y = self.verticalScrollBar().value()
-        visible = self.viewport().rect()
-        frames = document.rootFrame().childFrames()
+    def message_frames(self):
+        frames = self.document().rootFrame().childFrames()
         if self.live_frame is not None:
             frames += self.live_frame.childFrames()
+        return frames
+
+    @staticmethod
+    def message_cells(frames):
         for frame in frames:
             if not isinstance(frame, QTextTable) or frame.rows() != 1:
                 continue
             cell = frame.cellAt(0, frame.columns() - 1)
             color = cell.format().background().color().name()
-            if color not in (QUESTION_BUBBLE, ANSWER_BUBBLE):
+            if color in (QUESTION_BUBBLE, ANSWER_BUBBLE):
+                yield frame, cell, color
+
+    def fit_question_bubbles(self, frames):
+        document = self.document()
+        available = self.viewport().width() - 2 * document.documentMargin()
+        max_width = max(1, int(available * 0.72))
+        edit = QTextCursor(document)
+        edit.beginEditBlock()
+        for frame, cell, color in self.message_cells(frames):
+            if color != QUESTION_BUBBLE:
                 continue
+            block = cell.firstCursorPosition().block()
+            fragment = block.begin().fragment()
+            font = document.defaultFont()
+            if fragment.isValid():
+                font = fragment.charFormat().font().resolve(font)
+            metrics = QFontMetricsF(font)
+            text_width = max(map(metrics.horizontalAdvance, block.text().splitlines()), default=0)
+            formatting = frame.format()
+            # Leave room for fractional glyph widths and Qt's final line break calculation.
+            width = min(max_width, ceil(text_width + 2 * formatting.cellPadding()) + 2)
+            constraints = [QTextLength(QTextLength.Type.VariableLength, 0),
+                           QTextLength(QTextLength.Type.FixedLength, width)]
+            if formatting.columnWidthConstraints() != constraints:
+                formatting.setColumnWidthConstraints(constraints)
+                frame.setFormat(formatting)
+        edit.endEditBlock()
+
+    def message_bubbles(self):
+        layout = self.document().documentLayout()
+        scroll_x = self.horizontalScrollBar().value()
+        scroll_y = self.verticalScrollBar().value()
+        visible = self.viewport().rect()
+        for frame, cell, color in self.message_cells(self.message_frames()):
             pad = frame.format().cellPadding()
             rect = layout.frameBoundingRect(frame).translated(-pad - scroll_x, -pad - scroll_y)
             if not rect.intersects(visible):
@@ -223,6 +259,7 @@ class ConversationView(QTextBrowser):
                 self.live_html = ""
                 self.history_html = text
                 self.setHtml(text)
+                self.fit_question_bubbles(self.document().rootFrame().childFrames())
             if live != self.live_html:
                 self.update_live_frame(live)
                 self.live_html = live
@@ -240,6 +277,7 @@ class ConversationView(QTextBrowser):
         cursor = self.live_frame.firstCursorPosition()
         cursor.setPosition(self.live_frame.lastPosition(), QTextCursor.MoveMode.KeepAnchor)
         cursor.insertHtml(html)
+        self.fit_question_bubbles(self.live_frame.childFrames())
 
     def jump_to_latest(self):
         self.position = None
